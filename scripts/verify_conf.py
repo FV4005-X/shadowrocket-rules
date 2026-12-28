@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-EXPECTED_GROUPS = ("⚡ 冲浪影音", "📺 哔哩哔哩")
+EXPECTED_GROUPS = ("⚡ 冲浪影音", "📺 哔哩哔哩", "🧋 港澳台节点")
 BUILTIN_POLICIES = {"DIRECT", "PROXY", "REJECT", "REJECT-DROP"}
 
 LAYER1_BEFORE_AWAVENUE = (
@@ -248,7 +248,14 @@ def run_offline_checks(conf_path: Path, checker: Checker) -> tuple[list[str], li
 
     checker.check(
         tuple(defined_groups.keys()) == EXPECTED_GROUPS,
-        f"Exactly 2 policy groups match {EXPECTED_GROUPS} (actual: {tuple(defined_groups.keys())})",
+        f"Exactly 3 policy groups match {EXPECTED_GROUPS} (actual: {tuple(defined_groups.keys())})",
+    )
+
+    bili_body = defined_groups.get("📺 哔哩哔哩", "")
+    bili_items = [p.strip() for p in bili_body.split(",")]
+    checker.check(
+        "DIRECT" in bili_items and "policy-regex-filter=" not in bili_body,
+        f"Bilibili group keeps DIRECT without policy-regex-filter (actual: '{bili_body}')",
     )
 
     allowed = BUILTIN_POLICIES | set(defined_groups.keys())

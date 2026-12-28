@@ -2,11 +2,11 @@
 
 本仓库仅托管经过安全审计与净化的 Shadowrocket 主配置文件，与本机含 `ca-p12` 私钥的旧配置物理隔离。
 
-## 架构概览（2 策略组 + 首页纯净家庭 IP 兜底）
+## 架构概览（极简 3 策略组 + 首页纯净家庭 IP 兜底）
 
 - **内置 `PROXY` / `FINAL`**：在 Shadowrocket 首页直接选中 `美国-家庭IP纯净`（或 `Backup`）。所有 AI、Google 登录与核心服务、GitHub、Steam 及未列出的海外网站默认走它，杜绝漏规则导致的账号风险。
 - **`⚡ 冲浪影音`**：YouTube、Netflix（净化版）、X/Twitter（`grok.com` 已前置锁死 `PROXY`）、Telegram、巴哈姆特动画疯（净化版）、哔咔漫画、禁漫天堂。平时选高速节点，按需手动切换台湾/美国住宅 IP。
-- **`📺 哔哩哔哩`**：默认 `DIRECT`，观看港澳台番剧时手动切换至台湾/香港节点。
+- **`📺 哔哩哔哩` + `🧋 港澳台节点`**：`📺 哔哩哔哩` 默认 `DIRECT`（不直接挂 `policy-regex-filter`，确保 `DIRECT` 始终显示），看港澳台番剧时一键切换至 `🧋 港澳台节点`（内含港台节点筛选，不含 `🇹🇼` 旗帜）。
 
 ## 安全红线
 
@@ -38,7 +38,7 @@ python scripts/verify_conf.py --check-urls
 3. 国内实装高频 App 尽可能去开屏与信息流广告，但严禁封杀 bytedance.com/zijieapi 等宽泛域误伤抖音/红果短剧/懂车帝。
 
 【架构硬约束（禁止回退）】
-- 仅保留 2 个策略组（⚡ 冲浪影音、📺 哔哩哔哩），禁用国行显示为方框的台湾旗帜 Emoji。
+- 仅保留 3 个精简策略组（⚡ 冲浪影音、📺 哔哩哔哩、🧋 港澳台节点），其中 📺 哔哩哔哩 必须保持 `select, DIRECT, 🧋 港澳台节点`（禁止对其直接加 `policy-regex-filter` 以防过滤掉 DIRECT），禁用国行显示为方框的台湾旗帜 Emoji。
 - 禁止写回 ca-p12/ca-passphrase/update-url、YouTube UDP443 拦截/去广规则、宽泛 DOMAIN-SUFFIX,qq.com,DIRECT；禁止改坏 Netflix/巴哈姆特手工净化版及第 3A 层 AI/Google 认证锁。
 - 所有 IP-CIDR/IP-CIDR6 必须带 no-resolve；[MITM] 保留金融/银行/支付/政务/Apple 负向排除；禁止删改第 1 层「用户自定义直连预留区」。
 
