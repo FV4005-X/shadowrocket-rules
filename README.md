@@ -27,9 +27,29 @@ python scripts/verify_conf.py --check-urls
 
 ## Antigravity 云端自动化巡检 Prompt（建议每 2 周执行 1 次）
 
+> 本仓库根目录已配置 [AGENTS.md](./AGENTS.md) 固化全部边界与报告规范；以下 Prompt 同时重申关键红线，可直接粘贴到云端自动化（Cloud Automations）中使用：
+
 ```text
-请对本仓库中的 Shadowrocket_安全分流去广告.conf 执行一次只读安全巡检：
-1. 运行 `python3 scripts/verify_conf.py --check-urls`，核验所有 RULE-SET 是否返回正常规则文本（非 404/HTML）、远程 IP-CIDR 是否均带 no-resolve，以及 AWAvenue / reject-drop 是否新增误杀银行/支付/淘宝美团网关/AI/Google 的域名。
-2. 检查我仍在使用的外部模块 `https://raw.githubusercontent.com/app2smile/rules/master/module/tieba.sgmodule` 及其引用的 `tieba-json.js`、`tieba-proto.js` 是否可正常访问，且最近提交未引入可疑网络外传或读取 Cookie/BDUSS 的代码。
-3. 汇总一份简洁中文巡检报表。只有确实发现死链、误杀或安全风险时，才创建分支并提交修复 PR 等我确认；否则不要修改任何文件。
+请先完整阅读本仓库根目录的 AGENTS.md，然后严格按其规范对 Shadowrocket_安全分流去广告.conf 执行一次低风险安全巡检：
+
+【核心优先级边界（绝对不可违背）】
+1. 国外软件与高敏账号（ChatGPT/Claude/Gemini/Grok/新 AI/Google/GitHub/Steam）必须稳走内置 PROXY（首页固定美国纯净家庭 IP），零 DNS 泄露、零 CN IP 误判、零被冲浪组劫持。
+2. 国内支付/银行/微信/政务/强风控零影响（支付宝、AlipayHK 直连、微信/财付通、工/建/招/中/农行、银联、12306/12366/12123/大麦/BUFF 本体）；淘宝/闲鱼/美团/大众点评在不影响下单与支付的前提下少广告，严禁封杀核心调度与支付网关。
+3. 国内实装高频 App 尽可能去开屏与信息流广告，但严禁封杀 bytedance.com/zijieapi 等宽泛域误伤抖音/红果短剧/懂车帝。
+
+【架构硬约束（禁止回退）】
+- 仅保留 2 个策略组（⚡ 冲浪影音、📺 哔哩哔哩），禁用国行显示为方框的台湾旗帜 Emoji。
+- 禁止写回 ca-p12/ca-passphrase/update-url、YouTube UDP443 拦截/去广规则、宽泛 DOMAIN-SUFFIX,qq.com,DIRECT；禁止改坏 Netflix/巴哈姆特手工净化版及第 3A 层 AI/Google 认证锁。
+- 所有 IP-CIDR/IP-CIDR6 必须带 no-resolve；[MITM] 保留金融/银行/支付/政务/Apple 负向排除；禁止删改第 1 层「用户自定义直连预留区」。
+
+【执行步骤】
+1. 运行 `python3 scripts/verify_conf.py --check-urls`，核验全部 RULE-SET 是否返回正常规则文本（非 404/HTML）、远程 IP-CIDR 是否均带 no-resolve、以及 AWAvenue / reject-drop 是否新增敏感误杀。
+2. 抽查上游 Twitter.list、YouTube.list、BiliBili.list、Google.list 近期变动，确认未新夹带高危宽泛域（如 AWS、全局证书域）或误劫持新 AI 域名。
+3. 审计我仍在用的 2 个外部模块：
+   - https://raw.githubusercontent.com/app2smile/rules/master/module/tieba.sgmodule 及其引用的 tieba-ad.list、tieba-json.js、tieba-proto.js（检查可达性、是否新增可疑网络外传或读取 Cookie/BDUSS）。
+   - https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/script/tieba/tieba_signin.sgmodule（确认仍锁定在已审计 Commit 1363d8720c92267d0a97fcd8eb98673760891fc9）。
+
+【改动权限与强制报告格式】
+- 默认只读，严禁直接推送到 main！只有发现真实死链、误杀、泄露或安全风险时，才创建新分支做最小修复、重跑 verify_conf.py --check-urls 全绿后开 PR 等我确认；无问题不要改任何文件。
+- 用简洁中文输出：① 总体结论；② 健康检查与外部模块审计摘要；③ 只要对 .conf 有任何改动，必须输出完整的「变更明细与影响评估表」，逐条列明【变更类型(+新增/-删除/~修改) | 所在层级与旧行→新行 | 变更原因 | 对边界1/2/3的正向效果与潜在副作用 | 手机端验收/回滚指引】。
 ```
