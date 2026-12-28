@@ -1,0 +1,17 @@
+# 防误提交含私钥/旧配置/本地敏感文件
+*John*.conf
+*.p12
+*.pem
+*.key
+*.crt
+*.cer
+*.mobileconfig
+*.local.conf
+*.secret*
+*.bak
+.env
+.env.*
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
