@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import json
 import re
+import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -164,26 +164,83 @@ def is_covered_by_layer1(domain: str, exact: set[str], suffix: set[str]) -> bool
     return False
 
 
-def fetch_url(url: str, timeout: int = 15) -> str:
+def _map_to_github_endpoint(url: str) -> tuple[str, str] | None:
+    m_raw = re.match(r"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$", url)
+    if m_raw:
+        owner, repo, ref, path = m_raw.groups()
+        return f"repos/{owner}/{repo}/contents/{path}?ref={ref}", "gh-api"
+    m_skk = re.match(r"^https://ruleset\.skk\.moe/(.+)$", url)
+    if m_skk:
+        path = m_skk.group(1)
+        return (
+            f"repos/SukkaLab/ruleset.skk.moe/contents/{path}?ref=master",
+            "gh-api-mirror:SukkaLab/ruleset.skk.moe",
+        )
+    return None
+
+
+def _fetch_via_gh_api(endpoint: str, timeout: int = 15) -> str:
+    gh_bin = shutil.which("gh")
+    if not gh_bin:
+        raise RuntimeError("gh CLI not found")
+    proc = subprocess.run(
+        [gh_bin, "api", "-H", "Accept: application/vnd.github.raw+json", endpoint],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or f"gh api exited {proc.returncode}")
+    return proc.stdout
+
+
+def _fetch_via_github_http(endpoint: str, timeout: int = 15) -> str:
+    api_url = f"https://api.github.com/{endpoint}"
+    api_req = urllib.request.Request(
+        api_url,
+        headers={
+            "User-Agent": "verify_conf.py/1.0",
+            "Accept": "application/vnd.github.raw+json",
+        },
+    )
+    with urllib.request.urlopen(api_req, timeout=timeout) as api_resp:
+        if api_resp.status != 200:
+            raise RuntimeError(f"GitHub API HTTP {api_resp.status}")
+        return api_resp.read().decode("utf-8", errors="replace")
+
+
+def fetch_url(url: str, timeout: int = 15, prefer_gh: bool = False) -> tuple[str, str]:
+    mapped = _map_to_github_endpoint(url)
+    if prefer_gh and mapped and shutil.which("gh"):
+        try:
+            return _fetch_via_gh_api(mapped[0], timeout), mapped[1]
+        except (RuntimeError, subprocess.TimeoutExpired):
+            pass
+
     req = urllib.request.Request(url, headers={"User-Agent": "verify_conf.py/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"HTTP {resp.status}")
-            return resp.read().decode("utf-8", errors="replace")
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as exc:
-        m = re.match(r"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$", url)
-        if m:
-            owner, repo, ref, path = m.groups()
-            api_url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={ref}"
-            api_req = urllib.request.Request(
-                api_url,
-                headers={"User-Agent": "verify_conf.py/1.0", "Accept": "application/vnd.github+json"},
-            )
-            with urllib.request.urlopen(api_req, timeout=timeout) as api_resp:
-                payload = json.loads(api_resp.read().decode("utf-8"))
-                return base64.b64decode(payload["content"]).decode("utf-8", errors="replace")
-        raise RuntimeError(str(exc)) from exc
+            return resp.read().decode("utf-8", errors="replace"), "direct"
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as direct_exc:
+        if mapped:
+            try:
+                return _fetch_via_gh_api(mapped[0], timeout), mapped[1]
+            except (RuntimeError, subprocess.TimeoutExpired):
+                pass
+            try:
+                http_label = (
+                    "github-api-http"
+                    if mapped[1] == "gh-api"
+                    else "github-api-mirror:SukkaLab/ruleset.skk.moe"
+                )
+                return _fetch_via_github_http(mapped[0], timeout), http_label
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, RuntimeError):
+                pass
+        raise RuntimeError(str(direct_exc)) from direct_exc
 
 
 def run_offline_checks(conf_path: Path, checker: Checker) -> tuple[list[str], list[tuple[str, str]]]:
@@ -326,18 +383,21 @@ def run_online_checks(
     rule_entries: list[str],
     rule_sets: list[tuple[str, str]],
     checker: Checker,
+    prefer_gh: bool = False,
 ) -> None:
     print(f"\n=== Online URL & false-positive checks ({len(rule_sets)} RULE-SETs) ===")
     awa_idx = find_rule_index(rule_entries, r"AWAvenue-Ads-Rule")
     exact_l1, suffix_l1 = extract_layer1_direct_domains(rule_entries, max(awa_idx, 0))
+    source_counts: dict[str, int] = {}
 
     for url, policy in rule_sets:
         try:
-            body = fetch_url(url)
+            body, source = fetch_url(url, prefer_gh=prefer_gh)
         except Exception as exc:
             checker.fail(f"Fetch failed for {url}: {exc}")
             continue
 
+        source_counts[source] = source_counts.get(source, 0) + 1
         stripped = body.lstrip().lower()
         is_html = stripped.startswith("<!doctype html") or stripped.startswith("<html")
         valid_lines = [
@@ -347,7 +407,7 @@ def run_online_checks(
         ]
         checker.check(
             bool(valid_lines) and not is_html,
-            f"URL OK ({len(valid_lines)} rules, not HTML): {url}",
+            f"URL OK [{source}] ({len(valid_lines)} rules, not HTML): {url}",
         )
 
         # Check no-resolve inside remote IP-CIDR / IP-CIDR6 rules
@@ -380,6 +440,16 @@ def run_online_checks(
                 f"No uncovered sensitive hits in {url} (uncovered: {uncovered})",
             )
 
+    if source_counts:
+        summary = ", ".join(f"{src}={cnt}" for src, cnt in sorted(source_counts.items()))
+        checker.info(f"Fetch source summary: {summary}")
+    mirror_hits = sum(cnt for src, cnt in source_counts.items() if "mirror:SukkaLab" in src)
+    if mirror_hits:
+        checker.info(
+            f"{mirror_hits} ruleset.skk.moe URL(s) verified via official mirror SukkaLab/ruleset.skk.moe@master "
+            "(direct Cloudflare HTTP reachability not confirmed in this fetch)."
+        )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify Shadowrocket configuration safety and ordering.")
@@ -390,12 +460,17 @@ def main() -> int:
         action="store_true",
         help="Also fetch every RULE-SET URL to verify health, no-resolve, and sensitive false positives",
     )
+    parser.add_argument(
+        "--prefer-gh",
+        action="store_true",
+        help="Prefer authenticated `gh api` (and SukkaLab mirror) before direct HTTP when using --check-urls",
+    )
     args = parser.parse_args()
 
     checker = Checker()
     rule_entries, rule_sets = run_offline_checks(args.conf, checker)
     if args.check_urls:
-        run_online_checks(rule_entries, rule_sets, checker)
+        run_online_checks(rule_entries, rule_sets, checker, prefer_gh=args.prefer_gh)
 
     print(f"\nTOTAL ERRORS: {checker.errors}")
     if checker.errors == 0:
